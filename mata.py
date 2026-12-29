@@ -837,9 +837,15 @@ class Eye:
         if self.P > .3 and t > self.next_g:
             self.burst_g, self.next_g = 1., t + rng.uniform(.18, .85)
         # tomoe berputar kencang saat bangkit, lalu pelan dengan sentakan sesekali
-        if held >= SHARINGAN and t > self.next_whirl:
+        if held >= SHARINGAN and t > self.next_whirl and self.su == 0:
             self.tomoe_v, self.next_whirl = 15. if held in (MANGEKYO, MADARA) else 9., t + rng.uniform(4, 7)
-        self.tomoe_v += (.45 - self.tomoe_v) * (1 - math.exp(-dt * 2.4))
+        if self.susanoo and self.su < Susanoo.FADE:        # susanoo: dari pelan makin kencang
+            want, grip = .45 + 21 * min(1., self.su / Susanoo.FIRE) ** 2.2, 5.
+        elif self.susanoo:                                 # mata susanoo: berhenti perlahan
+            want, grip = 0., .55 + .22 * (self.su - Susanoo.FADE)
+        else:
+            want, grip = .45, 2.4
+        self.tomoe_v += (want - self.tomoe_v) * (1 - math.exp(-dt * grip))
         self.tomoe = (self.tomoe + self.tomoe_v * dt) % (2 * math.pi)
         self.shock *= math.exp(-dt * 3.5)
         self.twist *= math.exp(-dt * 2.6)
@@ -1203,7 +1209,13 @@ class Eye:
             at = ((e * (len(B) - 1)).astype(np.int32),
                   (turn * (B.shape[1] / (2 * math.pi))).astype(np.int32) % B.shape[1])
             blade = B[at]
-            if N > 0:                                      # kakashi -> madara, dari pupil ke luar
+            if self.tomoe_v > 7 and N >= 1:                # terlalu cepat untuk mata: kabur berputar
+                smear = min(.45, self.tomoe_v * .016)
+                col = lambda k: ((turn + smear * k) * (B.shape[1] / (2 * math.pi))).astype(np.int32) % B.shape[1]
+                blur = (B2[at[0], at[1]] + B2[at[0], col(.33)] + B2[at[0], col(.66)] + B2[at[0], col(1)]) / 4
+                B2 = None
+                blade = blur
+            if N > 0 and B2 is not None:                   # kakashi -> madara, dari pupil ke luar
                 blade = blade + (B2[at] - blade) * smooth(N * 1.5 - e, 0, .4)
             dark = dark + (blade - dark) * smooth(M * 1.5 - e, 0, .4)
         return l * (1 - dark), c
