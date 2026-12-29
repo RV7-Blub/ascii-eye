@@ -30,6 +30,8 @@ besar jendela terminalnya, makin detail gambarnya.
 | `Q` | Keluar |
 
 **Mode Distorsi:** tahan klik kiri untuk distorsi, tahan klik kanan untuk hipnotis.
+Di mode ini mata punya perasaan: kaget, risih, curiga, dan mengantuk, tergantung
+gerak kursor. Mata-mata kecil juga sesekali terbuka di latar.
 
 **Mode Sharingan:** klik kiri mengganti mata: 3 tomoe, Mangekyou Kakashi,
 Mangekyou Madara, lalu mata biasa.

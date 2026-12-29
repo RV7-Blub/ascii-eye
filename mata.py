@@ -11,6 +11,8 @@ M                = ganti mode: DISTORSI <-> SHARINGAN. Di mode SHARINGAN:
                    TAHAN klik kanan = Rinne Sharingan, lama-lama menangis darah,
                    TAHAN klik kiri saat Madara = Susanoo,
                    klik kanan saat Madara = Mugen Tsukuyomi (klik lagi = bubar)
+Di mode awal mata punya perasaan (kaget, risih, curiga, mengantuk) dan mata-mata
+kecil sesekali terbuka di kegelapan (Swarm).
 Diam 3 detik     = autopilot: menatap, berkedip, melacak, menyala, terdistorsi
 Spasi = kedip, p = warna (CRIMSON/AZURE), h = info, q = keluar
 
@@ -217,6 +219,74 @@ class Tex:
         n = self.N
         return tex[(v * (n / 4)).astype(np.int32) & (n - 1),
                    (u * (n / 4)).astype(np.int32) & (n - 1)]
+
+
+# -------------------------------------------------------- mata kecil ----
+class Swarm:
+    """Mata-mata kecil di kegelapan: terbuka, menatap kursor, menutup kalau didekati."""
+
+    def __init__(self, rng):
+        self.rng, self.eyes, self.next = rng, [], 2.
+
+    def step(self, dt, t, eye, on, rage):
+        rng, xm, ym = self.rng, float(eye.x[-1]), float(eye.y[0])
+        yb = -float(eye.y[-1])
+        cap = (7 + 7 * rage) if on else 0
+        if on and t > self.next and len(self.eyes) < cap:
+            self.next = t + rng.uniform(.7, 2.6) * (1 - .9 * rage)
+            for _ in range(30):                        # cari tempat gelap yang kosong
+                size = rng.uniform(.13, .27)
+                x, y = rng.uniform(size - xm, xm - size), rng.uniform(.6 * size + .03 - yb, ym - .6 * size - .03)
+                gap = np.hypot(x / (1.08 + size), y / (.57 + .6 * size))
+                if (gap > 1 and np.hypot(*(eye.mark - (x, y))) > .35
+                        and all(np.hypot(x - e["x"], (y - e["y"]) * 1.5) > size + e["s"] + .04 for e in self.eyes)):
+                    self.eyes.append({"x": x, "y": y, "s": size, "open": 0., "end": t + rng.uniform(3.5, 9),
+                                      "tilt": rng.uniform(-.35, .35), "look": np.zeros(2), "slit": rng.random() < .4,
+                                      "blink": t + rng.uniform(1, 4), "dim": rng.uniform(.62, 1), "lag": rng.uniform(3, 9)})
+                    break
+        for e in self.eyes:
+            d = eye.mark - (e["x"], e["y"])
+            far = float(np.hypot(*d))
+            if far < .26 + e["s"] or not on:           # didekati: takut, menutup
+                e["end"] = min(e["end"], t)
+            shut = t > e["end"] or 0 < t - e["blink"] < .13
+            if t > e["blink"] + .13:
+                e["blink"] = t + rng.uniform(1.2, 4.5)
+            e["open"] = min(1., max(0., e["open"] + (-dt / .16 if shut else dt / .45)))
+            e["look"] += (d / (far + .35) - e["look"]) * (1 - math.exp(-dt * e["lag"]))
+        self.eyes = [e for e in self.eyes if e["open"] > 0 or t <= e["end"]]
+
+    def draw(self, L, C, eye, t):
+        px = eye.px
+        for e in self.eyes:
+            if e["open"] <= 0:
+                continue
+            s = e["s"]
+            rows = np.flatnonzero(np.abs(eye.y - e["y"]) < s * .95)
+            cols = np.flatnonzero(np.abs(eye.x - e["x"]) < s * 1.12)
+            if not len(rows) or not len(cols):
+                continue
+            x, y = (eye.x[cols][None] - e["x"]) / s, (eye.y[rows][:, None] - e["y"]) / s
+            y = y - e["tilt"] * x
+            q, o = px / s, ease(e["open"])
+            arc = np.clip(1 - x * x, 0, 1)
+            up, lo = .60 * arc ** .7 * o, -.44 * arc ** .8 * o
+            ins = np.minimum(up - y, y - lo) * (np.abs(x) < 1)
+            gx, gy = e["look"][0] * .42, e["look"][1] * .20
+            rad = np.hypot(x - gx, y - gy)
+            hole = np.hypot((x - gx) / (.45 if e["slit"] else 1), y - gy)
+            iris = smooth(.42 - rad, -q * .7, q * .7)
+            v = (.60 + .30 * (1 - np.abs(x))) * (1 - iris) + (.80 - .45 * smooth(rad, .30, .42)) * iris
+            c = .14 * iris + (.52 + .42 * (1 - np.abs(x))) * (1 - iris)
+            v = v * (1 - smooth((.24 if e["slit"] else .17) - hole, -q * .7, q * .7))
+            glint = smooth(.085 - np.hypot(x - gx + .13, y - gy - .13), -q * .5, q * .5)
+            v, c = v + (1 - v) * glint, c + (.95 - c) * glint
+            v = v * smooth(ins, 0, max(.10, q * 1.5)) * (.55 + .45 * smooth(up - y, 0, .3))
+            lid = np.exp(-((y - up - .10) / max(.05, q)) ** 2) * smooth(1.08 - np.abs(x), 0, .3) * .42 * min(1., o * 3)
+            v = np.maximum(v * (ins > 0), lid) * e["dim"]
+            at = np.ix_(rows, cols)
+            on = v > np.maximum(L[at], .05)
+            L[at], C[at] = np.where(on, v, L[at]), np.where(on, np.where(ins > 0, c, .08), C[at])
 
 
 # ------------------------------------------------------ mugen tsukuyomi ----
@@ -597,6 +667,11 @@ class Eye:
         self.M = self.R = 0.                # mangekyou, rinne
         self.A, self.tomoe, self.tomoe_v, self.next_whirl = 0., 0., 0., 0.
         self.N, self.mugen, self.sc, self.scene, self.dt = 0., False, 0., None, 0.   # madara
+        self.wild, self.swarm = True, Swarm(np.random.default_rng(seed))      # mode awal
+        self.startle = self.annoy = self.wary = self.sleep = 0.               # perasaan, 0..1
+        self.jolt = self.nap = 0.              # startle dan sleep yang dihaluskan, ini yang digambar
+        self.calm_t, self.idle_t, self.edge_t, self.speed = 0., 0., 0., 0.
+        self.burst_g, self.next_g = 0., 0.                                    # hentakan glitch
         self.susanoo, self.su, self.suit = False, 0., None
         self.kamui, self.sink = None, np.zeros(2)      # titik kamui (None = lepas), titik sedot
         self.K, self.burst_t, self.burst = 0., -9., 0.
@@ -693,7 +768,10 @@ class Eye:
         """target None = autopilot."""
         rng = self.rng
         self.auto = target is None
-        if self.auto:
+        self.idle_t = self.idle_t + dt if self.auto and self.wild and not held else 0.
+        if self.auto and self.doze(dt, t):
+            target = np.array([0., -.12])
+        elif self.auto:
             target = self.pilot.run(t, self)
             held = held or self.pilot.mode
         else:
@@ -703,6 +781,9 @@ class Eye:
                 self.blink(t)
             if t > self.glow_t + self.GLOW + 5 and self.still > 1.2:
                 self.glow_t = t
+        self.feel(dt, t, target, held)
+        self.jolt += (self.startle - self.jolt) * (1 - math.exp(-dt * 11))
+        self.nap += (self.sleep - self.nap) * (1 - math.exp(-dt * 8))
         self.hold(held)
         self.still = self.still + dt if np.hypot(*(target - self.mark)) < .01 else 0.
         self.mark = np.array(target, float)
@@ -750,6 +831,11 @@ class Eye:
                 self.pv += d * rng.uniform(.6, 2.4, (len(d), 1)) * self.burst
             self.K = max(0., self.K - dt / .38)
         self.weep(dt, t, held == RINNE)
+        self.swarm.step(dt, t, self, self.wild and self.sc == 0 and self.su == 0 and t > 1.5, self.P)
+        # hentakan glitch: letupan pendek yang datang tak teratur
+        self.burst_g *= math.exp(-dt * 9)
+        if self.P > .3 and t > self.next_g:
+            self.burst_g, self.next_g = 1., t + rng.uniform(.18, .85)
         # tomoe berputar kencang saat bangkit, lalu pelan dengan sentakan sesekali
         if held >= SHARINGAN and t > self.next_whirl:
             self.tomoe_v, self.next_whirl = 15. if held in (MANGEKYO, MADARA) else 9., t + rng.uniform(4, 7)
@@ -784,6 +870,41 @@ class Eye:
         self.spin += dt * (1 + 5 * self.H)
         self.ash(dt, t)
 
+    def doze(self, dt, t):
+        """Lama ditinggal: mengantuk, tertidur sebentar, lalu tersentak bangun."""
+        a = self.idle_t % 75 - 34
+        if not 0 < a < 24:
+            if self.sleep > .5 and self.idle_t > 1:
+                self.startle, self.sleep = .8, 0.
+            return False
+        nod = .10 * math.sin(t * 2.1) + .16 * max(0., math.sin(t * .9)) ** 3      # terangguk-angguk
+        self.sleep = min(1., ease(a / 9) * .92 + (nod if a < 9 else .05 + .02 * math.sin(t * 1.3)))
+        self.sleep = max(0., self.sleep)
+        return True
+
+    def feel(self, dt, t, target, held):
+        """Kaget, risih, dan curiga terhadap gerak kursor."""
+        move = target - self.mark
+        self.startle *= math.exp(-dt * 1.5)
+        self.speed += (float(np.hypot(*move)) / max(dt, 1e-3) - self.speed) * (1 - math.exp(-dt * 25))
+        if self.auto or held or not self.wild:
+            self.annoy, self.wary = max(0., self.annoy - dt * 2), max(0., self.wary - dt * 2)
+            return
+        if self.sleep > 0:                      # dibangunkan mouse
+            self.startle, self.sleep = max(self.startle, self.sleep), 0.
+        near, was = float(np.hypot(*target)), float(np.hypot(*self.mark))
+        if self.speed > 9 and near < .6 and near < was - .05 and t > self.calm_t:
+            self.startle, self.calm_t = 1., t + 8
+            self.dil_to, self.next_dil = -1.1, t + 1.1
+        on_pupil = np.hypot(*(target - self.look * .95)) < .17 and self.still > .7
+        self.annoy = min(1., self.annoy + dt / 2.2) if on_pupil else max(0., self.annoy - dt / .7)
+        if self.annoy >= 1:                     # tak tahan lagi: kedip paksa
+            self.blink(t)
+            self.annoy = .45
+        rim = max(abs(target[0]) / float(self.x[-1]), abs(target[1]) / float(self.y[0])) > .74
+        self.edge_t = self.edge_t + dt if rim and self.speed > .15 else max(0., self.edge_t - dt * .6)
+        self.wary = min(1., self.wary + dt / .8) if self.edge_t > .5 and rim else max(0., self.wary - dt / .9)
+
     def weep(self, dt, t, on):
         """Air mata darah: merembes, mengalir tersendat, lalu menetes."""
         rng = self.rng
@@ -817,7 +938,7 @@ class Eye:
         c = 0.
         if 0 < k < 1:                      # menutup cepat, membuka pelan
             c = ease(k / .30) if k < .30 else 1. if k < .42 else 1 - ease((k - .42) / .58)
-        return max(c, 1 - ease((t - .5) / 1.1), ease(self.sc / .6))
+        return max(c, 1 - ease((t - .5) / 1.1), ease(self.sc / .6), self.nap)
 
     def ash(self, dt, t):
         rng, n = self.rng, 0
@@ -864,9 +985,10 @@ class Eye:
         if power > .03:
             yy = np.arange(HT) / HT
             dx += (.006 * power * np.sin(yy * 46 + t * 13) * (rng.random() < .7))
-            for _ in range(rng.poisson(2.6 * power)):
+            hit = self.P * (1 + 1.8 * self.burst_g)
+            for _ in range(rng.poisson(2.6 * power + 3.5 * hit)):
                 a, h = int(rng.integers(0, HT)), int(rng.integers(2, max(3, HT // 14)))
-                dx[a:a + h] += rng.normal(0, .05 * power)
+                dx[a:a + h] += rng.normal(0, .05 * power + .055 * hit)
         if self.H > 0:
             dx += (.012 * F["H"] * np.sin(np.arange(HT) / HT * 20 - t * 5)).astype(np.float32)
         F["dx"], F["power"] = dx, power
@@ -880,6 +1002,7 @@ class Eye:
 
         # ---- bentuk bukaan: sudut dalam (kiri) runcing dan lebih rendah ----
         wide = .24 * P + .05 * self.shock - .10 * H + .05 * self.beat + .20 * max(F["A"], F["R"])
+        wide += .22 * self.jolt - .50 * ease(self.annoy) - .42 * ease(self.wary)
         wide -= self.strain * (.10 + .08 * math.sin(F["t"] * 2.1))      # menahan sakit
         up = S["up"] * (1 + wide + .42 * self.lid_y)
         lo = S["lo"] * (1 + .35 * wide - .30 * self.lid_y)
@@ -936,6 +1059,11 @@ class Eye:
             wave = smooth(np.sin(r * 19 - F["t"] * 3.2), .72, .98) * smooth(r, .80, 1.15)
             halo = .30 * wave * smooth(F["R"] * 2.4 - r, 0, .4) * (.4 + .9 * rag)
             L = np.where(L < .10, np.maximum(L, halo), L)
+
+        if self.annoy > .15:                    # berair
+            wet = ease(self.annoy) * np.exp(-((hd - .012) / .016) ** 2) * smooth(.85 - np.abs(X), 0, .3)
+            wet = wet * (.6 + .4 * np.sin(X * 23 + F["t"] * 3))
+            L, C = np.maximum(L, wet), C + (.95 - C) * wet
 
         i = np.nonzero(inside)
         if len(i[0]):
@@ -1114,6 +1242,8 @@ class Eye:
         shift = np.round(F["dx"] / self.px).astype(int)
         for y in np.flatnonzero(shift):
             L[y], C[y] = np.roll(L[y], -shift[y]), np.roll(C[y], -shift[y])
+        if self.swarm.eyes:
+            self.swarm.draw(L, C, self, t)
         B = self.bleed(L, C, F) if (self.wet > 0 or self.drops) and self.sc < Mugen.GONE else None
         maps = [L, C] if B is None else [L, C, B]
         if self.P > 0 or self.strain > .05 or 0 < self.su < Susanoo.FADE:
@@ -1122,6 +1252,8 @@ class Eye:
             self.pulse(L, C, t)
         if self.K > 0 or t - self.burst_t < 1.3:
             self.vortex(maps, t)
+        if self.P > 0:
+            self.corrupt(L, C)
         self.blocks(L, C, F["power"])
         ch, lc, cc = glyphs(L, C)
         if B is not None:
@@ -1247,6 +1379,25 @@ class Eye:
         o, glow, front = o[on], glow[on], front[on]
         l[o], c[o] = glow, np.clip(.055 * front + .06 * front * nerve[on], 0, .12)
 
+    def corrupt(self, L, C):
+        """Sinyal rusak: bayangan ganda, gambar melompat, dan pita yang teriris."""
+        rng, b, f = self.rng, self.burst_g * self.P, 1 / self.px
+        if b > .25:                                    # bayangan ganda, satu gelap satu pucat
+            k = max(2, int(f * .075 * b))
+            for way, tone in ((k, .02), (-k, .88)):
+                ghost = np.roll(L, way, 1) * .62
+                on = ghost > L + .12
+                L[on], C[on] = ghost[on], tone
+        if b > .6:                                     # gambar meloncat ke atas atau bawah
+            hop = int(rng.normal(0, .05) * f)
+            L[:], C[:] = np.roll(L, hop, 0), np.roll(C, hop, 0)
+        for _ in range(rng.poisson(self.P * 1.1 + 3 * b)):
+            y, h = int(rng.integers(0, self.HT)), int(f * rng.uniform(.02, .10))
+            k = int(rng.choice([-1, 1]) * f * rng.uniform(.08, .30))
+            L[y:y + h], C[y:y + h] = np.roll(L[y:y + h], k, 1), np.roll(C[y:y + h], k, 1)
+            if rng.random() < .35:                     # pita tergaris
+                L[y:y + h, ::4] *= .15
+
     def blocks(self, L, C, power):
         """Potongan kecil yang bergeser, terutama di sekitar pupil."""
         rng, f = self.rng, 1 / self.px
@@ -1254,8 +1405,8 @@ class Eye:
             return
         cx = self.W / 2 + float(self.look[0]) * f * .9
         cy = self.HT / 2 - (float(self.look[1]) * .9 + EYE_Y) * f
-        for _ in range(rng.poisson(2.2 * power)):
-            w, h = int(f * rng.uniform(.10, .34)), max(2, int(f * rng.uniform(.02, .07)))
+        for _ in range(rng.poisson(2.2 * power + 4 * self.P * (.4 + self.burst_g))):
+            w, h = int(f * rng.uniform(.10, .34 + .3 * self.P)), max(2, int(f * rng.uniform(.02, .07)))
             x, y = int(cx + rng.normal(0, .10) * f - w / 2), int(cy + rng.normal(0, .14) * f)
             k = int(rng.choice([-1, 1]) * f * rng.uniform(.02, .07))
             if x < abs(k) or y < 0 or x + w + abs(k) > self.W or y + h > self.HT:
@@ -1304,7 +1455,12 @@ class Eye:
         tone = ramp(CHAKRA if self.su > .2 else LILAC if self.R > .3 else VIOLET if self.H > self.P else DISTORT if self.P > 0 else BLOOD if self.A > 0 else PALETTES[self.palette][1])[26]
         fg[cy, cx] = (tone * np.clip(.25 + self.pl[a], 0, .85)[:, None]).astype(int)
         # sobekan sinyal abu-abu selebar layar
-        if rng.random() < .10 * F["power"]:
+        if self.P > .2:                                    # huruf rusak di badan mata
+            bad = (ch != " ") & (rng.random(ch.shape) < .015 + .10 * self.burst_g * self.P)
+            n = int(bad.sum())
+            ch[bad] = rng.choice(list("01#%$&@?/\\|=<>[]{}"), n)
+            fg[bad] = np.where(rng.random((n, 1)) < .3, (235, 214, 200), fg[bad])
+        if rng.random() < .10 * F["power"] + .10 * self.P:
             self.tear = [int(rng.integers(0, self.rows)), 5]
         y, left = getattr(self, "tear", (0, 0))
         if left > 0:
@@ -1403,6 +1559,9 @@ def hud(eye, ch, fg, fps, t, alt=False):
              else {SHARINGAN: "SHARINGAN", MANGEKYO: "MANGEKYOU KAKASHI", MADARA: "MANGEKYOU MADARA",
                    RINNE: "RINNE SHARINGAN"}[eye.held] if eye.held
              else f"GLOW {eye.glow * 100:.0f}%" if eye.glow > .02
+             else "ASLEEP" if eye.sleep > .85 else "DROWSY" if eye.sleep > .1
+             else "STARTLED" if eye.startle > .25 else "ANNOYED" if eye.annoy > .15
+             else "SUSPICIOUS" if eye.wary > .3
              else "STARING" if eye.still > .8 else "TRACKING")
     put(ch, fg, 1, 0, " MATA ", main)
     put(ch, fg, 7, 0, f"01  {PALETTES[eye.palette][0]} EYE ", pale)
@@ -1495,8 +1654,8 @@ def loop(fin, fout):
             screen.old = None
             write_all(fout, b"\x1b[0m\x1b[2J")
 
-        idle = mouse is None or (not down and t - moved > IDLE)
-        eye.kamui, eye.susanoo = None, False
+        idle = mouse is None or (not down and t - moved > IDLE + (5 if eye.annoy > .1 else 0))
+        eye.kamui, eye.susanoo, eye.wild = None, False, not alt
         if alt:
             held = RINNE if 2 in down else stage
             if held == MANGEKYO and 0 in down and t - press >= TAP:
